@@ -1,6 +1,7 @@
 {
   "name": "my-pokedex",
   "version": "0.1.0",
+  "packageManager": "npm@11.21.3",
   "private": true,
   "scripts": {
     "images": "node scripts/downloadPokemonImages.mjs",

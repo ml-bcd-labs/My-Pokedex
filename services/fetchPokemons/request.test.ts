@@ -114,7 +114,7 @@ describe("createRequest", () => {
       store,
       fetchImpl: (async (url: string) => {
         fetchCalls++;
-        return okResponse({ url });
+        return okResponse({ id: 1, url });
       }) as unknown as typeof fetch,
     });
 
@@ -123,7 +123,7 @@ describe("createRequest", () => {
     await request("u://pokemon/1");
 
     expect(fetchCalls).toBe(1);
-    expect(store.replay("u://pokemon/1")).toEqual({ url: "u://pokemon/1" });
+    expect(store.replay("u://pokemon/1")).toEqual({ id: 1, url: "u://pokemon/1" });
   });
 
   it("retries transient failures then succeeds", async () => {
@@ -135,12 +135,46 @@ describe("createRequest", () => {
       fetchImpl: (async () => {
         attempts++;
         if (attempts < 3) throw new Error("ECONNREFUSED");
-        return okResponse({ ok: true });
+        return okResponse({ id: 1 });
       }) as unknown as typeof fetch,
     });
 
-    expect(await request("u://flaky")).toEqual({ ok: true });
+    expect(await request("u://flaky")).toEqual({ id: 1 });
     expect(attempts).toBe(3);
+  });
+
+  it.each([
+    ["u://pokemon/seadra", "u://pokemon/seadra/"],
+    ["u://evolution-chain/1/", "u://evolution-chain/1"],
+  ])("rejects a 200 with a non-resource body and retries %s as %s", async (url, alternate) => {
+    const seen: string[] = [];
+    const store = createSnapshotStore();
+    const request = createRequest({
+      mode: "record",
+      store,
+      backoffMs: () => 0,
+      fetchImpl: (async (target: string) => {
+        seen.push(target);
+        return okResponse(target === url ? { status: 200, message: "OK" } : { id: 117 });
+      }) as unknown as typeof fetch,
+    });
+
+    expect(await request(url)).toEqual({ id: 117 });
+    expect(seen).toEqual([url, alternate]);
+    // Recorded under the requested URL, which is what the replayed build looks up.
+    expect(store.replay(url)).toEqual({ id: 117 });
+  });
+
+  it("names the URL when every attempt returns a non-resource body", async () => {
+    const request = createRequest({
+      mode: "live",
+      retries: 3,
+      backoffMs: () => 0,
+      fetchImpl: (async () =>
+        okResponse({ status: 200, message: "OK" })) as unknown as typeof fetch,
+    });
+
+    await expect(request("u://pokemon/seadra")).rejects.toThrow(/u:\/\/pokemon\/seadra .*not a PokéAPI resource/);
   });
 
   it("throws after exhausting retries", async () => {

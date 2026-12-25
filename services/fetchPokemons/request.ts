@@ -104,6 +104,19 @@ const defaultBackoffMs = (attempt: number) =>
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// PokéAPI's CDN keys its cache on the exact path, so `/pokemon/seadra` and
+// `/pokemon/seadra/` are separate entries. Toggling the slash steps around a
+// poisoned one, which plain retries would keep hitting until it expires (days).
+const toggleTrailingSlash = (url: string) => {
+  if (url.includes("?")) return url;
+  return url.endsWith("/") ? url.slice(0, -1) : `${url}/`;
+};
+
+// Every PokéAPI payload is either a resource (`id`) or a list (`results`). The CDN
+// has served a cached 200 of {"status":200,"message":"OK"}, so `ok` isn't enough.
+const isPokeApiPayload = (json: any): boolean =>
+  json?.id !== undefined || json?.results !== undefined;
+
 export const createRequest = (opts: CreateRequestOptions) => {
   const {
     mode,
@@ -116,11 +129,15 @@ export const createRequest = (opts: CreateRequestOptions) => {
 
   const liveFetch = async (url: string, attempt = 1): Promise<any> => {
     try {
-      const response = await fetchImpl(url);
+      const response = await fetchImpl(attempt % 2 === 0 ? toggleTrailingSlash(url) : url);
       if (!response.ok) {
         throw new Error(`Request to ${url} failed with status ${response.status}`);
       }
-      return await response.json();
+      const json = await response.json();
+      if (!isPokeApiPayload(json)) {
+        throw new Error(`Request to ${url} returned a 200 that is not a PokéAPI resource`);
+      }
+      return json;
     } catch (error) {
       if (attempt >= retries) throw error;
       await wait(backoffMs(attempt));
